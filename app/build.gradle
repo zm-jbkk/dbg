@@ -10,17 +10,27 @@ android {
         applicationId "com.rtdbg"
         minSdk 24
         targetSdk 34
-        versionCode 1
-        versionName "1.0"
+        versionCode 2
+        versionName "1.1"
+    }
+
+    signingConfigs {
+        fixed {
+            storeFile file("../keystore/rtdbg.jks")
+            storePassword "rtdbg123"
+            keyAlias "rtdbg"
+            keyPassword "rtdbg123"
+        }
     }
 
     buildTypes {
         debug {
             minifyEnabled false
+            signingConfig signingConfigs.fixed
         }
         release {
             minifyEnabled false
-            signingConfig signingConfigs.debug
+            signingConfig signingConfigs.fixed
         }
     }
 
