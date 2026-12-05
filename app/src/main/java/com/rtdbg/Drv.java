@@ -105,7 +105,14 @@ public class Drv {
 
     /** \u627e\u8fdb\u7a0b pid */
     public static int pidOf(String pkg) {
-        String out = sh("pidof " + pkg);
+        if (pkg == null) return -1;
+        String q = pkg.trim();
+        if (q.isEmpty()) return -1;
+        // \u7eaf\u6570\u5b57\u5f53 PID\u7528
+        if (q.matches("\\d+")) {
+            try { return Integer.parseInt(q); } catch (Exception e) { return -1; }
+        }
+        String out = sh("pidof " + q);
         out = out == null ? "" : out.trim();
         if (out.isEmpty()) return -1;
         try { return Integer.parseInt(out.split("\\s+")[0]); }
@@ -122,5 +129,10 @@ public class Drv {
         String n = sh("/data/adb/xxtool/rtref2 " + pid + " "
                 + Long.toHexString(addr));
         return n;
+    }
+
+    /** 栈回溯（传 sp 地址） */
+    public static String bt(int pid, long sp) {
+        return sh("/data/adb/xxtool/rtbt " + pid + " " + Long.toHexString(sp));
     }
 }
