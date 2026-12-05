@@ -126,7 +126,7 @@ public class FloatService extends Service {
         b.setMinWidth(0);
         b.setMinimumHeight(0);
         b.setMinimumWidth(0);
-        b.setOnClickListener(l);
+        b.setOnClickListener(v -> { wantFocus(false); l.onClick(v); });
         return b;
     }
 
@@ -142,6 +142,7 @@ public class FloatService extends Service {
         e.setMinHeight(0);
         e.setMinimumHeight(0);
         e.setSingleLine(true);
+        e.setOnClickListener(v -> wantFocus(true));
         return e;
     }
 
@@ -232,8 +233,12 @@ public class FloatService extends Service {
     // ===== 主构建 =====
     private void build() {
         DisplayMetrics dm = getResources().getDisplayMetrics();
-        int winW = (int)(dm.widthPixels * 0.85f);
-        int winH = (int)(dm.heightPixels * 0.85f);
+        int SW = dm.widthPixels;
+        int SH = dm.heightPixels;
+        // \u5e95\u90e8\u7559\u51fa\u624b\u52bf/\u5bfc\u822a\u533a\uff0c\u4e0d\u80fd\u76d6\u4f4f\u8fd4\u56de\u952e
+        int navSafe = dp(90);
+        int winW = Math.min((int)(SW * 0.92f), SW - dp(24));
+        int winH = Math.min((int)(SH * 0.85f), SH - navSafe - dp(48));
         boolean land = landscape();
 
         LinearLayout root = new LinearLayout(this);
@@ -265,6 +270,7 @@ public class FloatService extends Service {
                     case MotionEvent.ACTION_MOVE:
                         lp.x = (int)(sx + e.getRawX() - dx);
                         lp.y = (int)(sy + e.getRawY() - dy);
+                        clampXY();
                         wm.updateViewLayout(panel, lp); return true;
                 }
                 return false;
@@ -287,14 +293,41 @@ public class FloatService extends Service {
         left.addView(blockRef());
 
         // 输出栏
-        out = tv("\u5c31\u7eea", 0xFF7EE787, 11, false);
+        out = tv(
+                "────── 怎么用（第一次看这个）──────\n"
+              + "\n"
+              + "① 最上面先填包名，点「查找」\n"
+              + "   例: com.tencent.tmgp.dfm\n"
+              + "   或在 AGG 里看进程号，直接填数字\n"
+              + "\n"
+              + "② 地址从 AGG 复制过来\n"
+              + "   填进「内存地址」框，点「读取」\n"
+              + "   能看到 16 进制内容就说明对了\n"
+              + "\n"
+              + "③ 想知道这个地址谁在改\n"
+              + "   把地址填进「断点地址」框\n"
+              + "   点「引用」（扫模块，5~20秒）\n"
+              + "   输出会列出: STR=谁在写 LDR=谁在读\n"
+              + "   格式是 函数名+偏移，直接看得懂\n"
+              + "\n"
+              + "④ 想抓调用链\n"
+              + "   点「读断」→ 回游戏触发一下\n"
+              + "   → 点「命中」看 pc/sp/寄存器\n"
+              + "   把 sp 值填进断点框，点「栈回溯」\n"
+              + "\n"
+              + "⑤ 改值\n"
+              + "   地址 + 十六进制数据（如 44332211）\n"
+              + "   点「写入」\n"
+              + "\n"
+              + "点右上角 × 会缩成小球，点小球重新打开\n"
+              + "长按小球 = 真正退出",
+                0xFF7EE787, 11, false);
         out.setTextIsSelectable(true);
         out.setPadding(dp(8), dp(6), dp(8), dp(6));
         out.setBackgroundColor(0xFF010409);
         ScrollView sv = new ScrollView(this);
         sv.setBackgroundColor(0xFF010409);
         sv.addView(out);
-
         if (land) {
             LinearLayout.LayoutParams lp1 = new LinearLayout.LayoutParams(0, -1, 1.15f);
             lp1.rightMargin = dp(10);
@@ -313,13 +346,44 @@ public class FloatService extends Service {
                 Build.VERSION.SDK_INT >= 26
                         ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
                         : WindowManager.LayoutParams.TYPE_PHONE,
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                        | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
                 PixelFormat.TRANSLUCENT);
         lp.gravity = Gravity.TOP | Gravity.START;
-        lp.x = dp(8);
-        lp.y = dp(60);
-
+        lp.x = (SW - winW) / 2;
+        lp.y = dp(36);
         wm.addView(panel, lp);
+    }
+
+    // ===== 焦点控制 =====
+    // 默认不可聚焦（返回键/手势能穿透到系统）
+    // 点输入框时临时可聚焦（能弹键盘），点按钮时收回
+    private void wantFocus(final boolean yes) {
+        if (panel == null || wm == null || lp == null) return;
+        final int F = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
+        final boolean hasFlag = (lp.flags & F) != 0;
+        final boolean wantFlag = !yes;
+        if (hasFlag == wantFlag) return;
+        if (wantFlag) lp.flags |= F;
+        else lp.flags &= ~F;
+        ui.post(() -> {
+            try {
+                wm.removeView(panel);
+                wm.addView(panel, lp);
+            } catch (Exception e) {}
+        });
+    }
+
+    /** 拖动时把窗口夹在屏幕内，且底部留出手势区 */
+    private void clampXY() {
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        int navSafe = dp(90);
+        int maxX = dm.widthPixels - lp.width;
+        int maxY = dm.heightPixels - lp.height - navSafe;
+        if (lp.x < 0) lp.x = 0;
+        if (lp.y < 0) lp.y = 0;
+        if (lp.x > maxX) lp.x = maxX;
+        if (lp.y > maxY) lp.y = maxY;
     }
 
     // ===== 小球模式 =====
