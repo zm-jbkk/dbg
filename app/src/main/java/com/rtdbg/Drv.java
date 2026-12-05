@@ -2,42 +2,22 @@ package com.rtdbg;
 
 import java.io.BufferedReader;
 import java.io.DataOutputStream;
-import java.io.File;
 import java.io.InputStreamReader;
-import java.util.Arrays;
 
 /**
- * 驱动封装：调用 xxtool 现有命令行工具
- * 走 su -c，不需要 JNI，不需要自己开 /dev 节点
+ * \u9a71\u52a8\u5c01\u88c5\uff1a\u8c03\u7528 xxtool \u73b0\u6709\u547d\u4ee4\u884c\u5de5\u5177
+ * \u8d70 su -c\uff0c\u4e0d\u9700\u8981 JNI\uff0c\u4e0d\u9700\u8981\u81ea\u5df1\u5f00 /dev \u8282\u70b9
+ *
+ * \u6ce8\u610f\uff1a\u666e\u901a app \u8fdb\u7a0b\u8bfb\u4e0d\u5230 /dev \u76ee\u5f55\uff08SELinux\uff09\uff0c
+ * \u6240\u4ee5\u8282\u70b9\u63a2\u6d4b\u5fc5\u987b\u8d70 su\u3002
  */
 public class Drv {
 
-    private static String sNode;
+    private static final String TOOL = "/data/adb/xxtool/工具";
+    private static String sNode = null;
+    private static long sCheckedAt = 0;
 
-    /** 找驱动节点 */
-    public static String node() {
-        if (sNode != null && new File(sNode).exists()) return sNode;
-        File dev = new File("/dev");
-        String[] names = dev.list();
-        if (names == null) return null;
-        Arrays.sort(names);
-        for (String n : names) {
-            if (n.startsWith("qos") && n.length() == 9) {
-                sNode = "/dev/" + n;
-                return sNode;
-            }
-        }
-        return null;
-    }
-
-    public static String status() {
-        String n = node();
-        return n == null ? "驱动未加载" : n;
-    }
-
-    public static boolean ready() { return node() != null; }
-
-    /** 执行 su 命令，返回输出 */
+    /** \u6267\u884c su \u547d\u4ee4\uff0c\u8fd4\u56de\u8f93\u51fa */
     private static String sh(String cmd) {
         try {
             Process p = Runtime.getRuntime().exec("su");
@@ -55,13 +35,40 @@ public class Drv {
         }
     }
 
-    /** 读内存，返回 hex 字符串 */
+    /** \u63a2\u6d4b\u9a71\u52a8\u8282\u70b9\uff08\u8d70 su\uff0c\u7f13\u5b58 3 \u79d2\uff09 */
+    public static String node() {
+        long now = System.currentTimeMillis();
+        if (sNode != null && sNode.length() > 0 && now - sCheckedAt < 3000) return sNode;
+        sCheckedAt = now;
+
+        String out = sh("ls /dev/qos* 2>/dev/null | head -1");
+        out = out == null ? "" : out.trim();
+        if (out.startsWith("/dev/qos")) {
+            sNode = out;
+            return sNode;
+        }
+        sNode = null;
+        return null;
+    }
+
+    /** \u9a71\u52a8\u72b6\u6001\u63cf\u8ff0 */
+    public static String status() {
+        String n = node();
+        if (n != null) return n;
+        // \u533a\u5206\u201c\u6ca1\u6388\u6743\u201d\u548c\u201c\u771f\u6ca1\u52a0\u8f7d\u201d
+        String chk = sh("id -u 2>/dev/null");
+        if (chk == null || !chk.trim().equals("0")) return "\u672a\u6388\u4e88 root";
+        return "\u9a71\u52a8\u672a\u52a0\u8f7d";
+    }
+
+    public static boolean ready() { return node() != null; }
+
+    /** \u8bfb\u5185\u5b58\uff0c\u8fd4\u56de hex \u5b57\u7b26\u4e32 */
     public static String read(int pid, long addr, int len) {
         String n = node();
         if (n == null) return null;
-        String out = sh("/data/adb/xxtool/工具/rtread " + n + " " + pid
-                + " " + Long.toHexString(addr) + " " + len);
-        // 解析 "hex: 44 33 22 11 ..."
+        String out = sh(TOOL + "/rtread " + n + " " + pid + " "
+                + Long.toHexString(addr) + " " + len);
         int i = out.indexOf("hex:");
         if (i < 0) return null;
         String s = out.substring(i + 4).trim();
@@ -70,50 +77,50 @@ public class Drv {
         return s.trim();
     }
 
-    /** 写内存，data 是 hex 字符串 */
+    /** \u5199\u5185\u5b58\uff0cdata \u662f hex \u5b57\u7b26\u4e32 */
     public static String write(int pid, long addr, String hex) {
         String n = node();
-        if (n == null) return "[err] 驱动未加载";
-        return sh("/data/adb/xxtool/工具/rtwrite " + n + " " + pid
-                + " " + Long.toHexString(addr) + " " + hex);
+        if (n == null) return "[err] \u9a71\u52a8\u672a\u52a0\u8f7d";
+        return sh(TOOL + "/rtwrite " + n + " " + pid + " "
+                + Long.toHexString(addr) + " " + hex);
     }
 
-    /** 设断点 type: r/w/rw */
+    /** \u8bbe\u65ad\u70b9 type: r/w/rw */
     public static String bpSet(int pid, long addr, String type) {
         String n = node();
-        if (n == null) return "[err] 驱动未加载";
-        String len = "4";
-        return sh("/data/adb/xxtool/工具/rtbp set " + pid
-                + " 0x" + Long.toHexString(addr) + " " + len + " " + type);
+        if (n == null) return "[err] \u9a71\u52a8\u672a\u52a0\u8f7d";
+        return sh(TOOL + "/rtbp set " + pid + " 0x"
+                + Long.toHexString(addr) + " 4 " + type);
     }
 
-    /** 取断点命中 */
+    /** \u53d6\u65ad\u70b9\u547d\u4e2d */
     public static String bpGet(int pid, int max) {
-        return sh("/data/adb/xxtool/工具/rtbp get " + pid + " " + max);
+        return sh(TOOL + "/rtbp get " + pid + " " + max);
     }
 
-    /** 卸断点 */
+    /** \u5378\u65ad\u70b9 */
     public static String bpClear() {
-        return sh("/data/adb/xxtool/工具/rtbp clear");
+        return sh(TOOL + "/rtbp clear");
     }
 
-    /** 找进程 pid */
+    /** \u627e\u8fdb\u7a0b pid */
     public static int pidOf(String pkg) {
         String out = sh("pidof " + pkg);
-        out = out.trim();
+        out = out == null ? "" : out.trim();
         if (out.isEmpty()) return -1;
         try { return Integer.parseInt(out.split("\\s+")[0]); }
         catch (Exception e) { return -1; }
     }
 
-    /** 列内存映射 */
+    /** \u5217\u5185\u5b58\u6620\u5c04 */
     public static String maps(int pid) {
         return sh("cat /proc/" + pid + "/maps | head -40");
     }
 
-    /** 列模块基址 */
-    public static String mods(int pid) {
-        return sh("cat /proc/" + pid + "/maps | grep r-xp | grep '\\.so$' "
-                + "| awk '{split($1,a,\"-\"); printf \"%-14s %s\\n\", a[1], $6}' | sort -u -k2 | head -30");
+    /** \u627e\u5f15\u7528 */
+    public static String ref(int pid, long addr) {
+        String n = sh("/data/adb/xxtool/rtref2 " + pid + " "
+                + Long.toHexString(addr));
+        return n;
     }
 }

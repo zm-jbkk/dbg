@@ -7,6 +7,8 @@ import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
 import android.view.View;
 import android.widget.Button;
@@ -17,11 +19,14 @@ import android.widget.Toast;
 public class MainActivity extends Activity {
 
     private static final int REQ_OVERLAY = 1001;
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private TextView statusView;
 
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         setContentView(buildUi());
+        refresh();
         if (!canOverlay()) askOverlay();
     }
 
@@ -33,12 +38,12 @@ public class MainActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(0xFF0D1117);
-        root.setPadding(dp(20), dp(50), dp(20), dp(20));
+        root.setPadding(dp(24), dp(60), dp(24), dp(24));
 
         TextView title = new TextView(this);
         title.setText("RTDBG");
         title.setTextColor(0xFF58A6FF);
-        title.setTextSize(28);
+        title.setTextSize(30);
         title.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
         root.addView(title);
 
@@ -46,61 +51,84 @@ public class MainActivity extends Activity {
         sub.setText("\u5185\u5b58\u8c03\u8bd5\u5668 \u00b7 \u8d70\u5185\u6838\u9a71\u52a8 \u00b7 \u65e0\u75d5");
         sub.setTextColor(0xFF8B949E);
         sub.setTextSize(13);
-        sub.setPadding(0, dp(6), 0, dp(30));
+        sub.setPadding(0, dp(6), 0, dp(28));
         root.addView(sub);
 
-        TextView status = new TextView(this);
-        status.setText("\u9a71\u52a8: " + Drv.status());
-        status.setTextColor(0xFF3FB950);
-        status.setTextSize(13);
-        status.setTypeface(Typeface.MONOSPACE);
-        status.setPadding(0, 0, 0, dp(24));
-        root.addView(status);
+        statusView = new TextView(this);
+        statusView.setText("\u6b63\u5728\u68c0\u6d4b\u9a71\u52a8...");
+        statusView.setTextColor(0xFFD29922);
+        statusView.setTextSize(13);
+        statusView.setTypeface(Typeface.MONOSPACE);
+        statusView.setPadding(0, 0, 0, dp(6));
+        root.addView(statusView);
 
-        Button start = mkBtn("\u542f\u52a8\u60ac\u6d6e\u7a97", 0xFF238636);
+        Button recheck = mkBtn("\u91cd\u65b0\u68c0\u6d4b", 0xFF21262D, dp(40));
+        recheck.setOnClickListener(v -> refresh());
+        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-1, dp(40));
+        rp.topMargin = dp(4);
+        root.addView(recheck, rp);
+
+        Button start = mkBtn("\u542f\u52a8\u60ac\u6d6e\u7a97", 0xFF238636, dp(50));
         start.setOnClickListener(v -> {
             if (!canOverlay()) { askOverlay(); return; }
             startService(new Intent(this, FloatService.class));
             Toast.makeText(this, "\u60ac\u6d6e\u7a97\u5df2\u542f\u52a8", Toast.LENGTH_SHORT).show();
             finish();
         });
-        root.addView(start);
+        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(-1, dp(50));
+        sp.topMargin = dp(16);
+        root.addView(start, sp);
 
-        Button kill = mkBtn("\u5173\u95ed\u60ac\u6d6e\u7a97", 0xFF8B1C1C);
+        Button kill = mkBtn("\u5173\u95ed\u60ac\u6d6e\u7a97", 0xFF8B1C1C, dp(48));
         kill.setOnClickListener(v -> {
             FloatService.halt(this);
             Toast.makeText(this, "\u5df2\u5173\u95ed", Toast.LENGTH_SHORT).show();
         });
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(48));
-        lp.topMargin = dp(12);
-        root.addView(kill, lp);
+        LinearLayout.LayoutParams kp = new LinearLayout.LayoutParams(-1, dp(48));
+        kp.topMargin = dp(10);
+        root.addView(kill, kp);
 
         TextView help = new TextView(this);
         help.setText("\n\u7528\u6cd5\uff1a\n"
                 + "1. \u5148\u6253\u5f00\u6e38\u620f\n"
                 + "2. \u70b9\u300c\u542f\u52a8\u60ac\u6d6e\u7a97\u300d\n"
-                + "3. \u56de\u5230\u6e38\u620f\uff0c\u60ac\u6d6e\u7a97\u81ea\u52a8\u8ddf\u968f\n"
-                + "4. \u8f93\u5165\u5730\u5740 \u2192 \u8bfb / \u5199 / \u65ad\u70b9\n\n"
+                + "3. \u9996\u6b21\u4f1a\u5f39 su \u6388\u6743\uff0c\u9009\u300c\u6c38\u4e45\u5141\u8bb8\u300d\n"
+                + "4. \u56de\u5230\u6e38\u620f\uff0c\u8f93\u5165\u5730\u5740\n"
+                + "   \u2192 \u8bfb / \u5199 / \u65ad\u70b9 / \u5f15\u7528\n\n"
                 + "\u60ac\u6d6e\u7a97\u53ef\u62d6\u52a8\u6807\u9898\u680f\u79fb\u52a8\n"
                 + "\u70b9 \u00d7 \u5173\u95ed");
         help.setTextColor(0xFF8B949E);
         help.setTextSize(12);
         help.setTypeface(Typeface.MONOSPACE);
-        help.setPadding(0, dp(30), 0, 0);
+        help.setPadding(0, dp(26), 0, 0);
         root.addView(help);
 
         return root;
     }
 
-    private Button mkBtn(String t, int color) {
+    private Button mkBtn(String t, int color, int h) {
         Button btn = new Button(this);
         btn.setText(t);
         btn.setTextColor(Color.WHITE);
         btn.setTextSize(15);
         btn.setBackgroundColor(color);
         btn.setAllCaps(false);
-        btn.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(48)));
+        btn.setLayoutParams(new LinearLayout.LayoutParams(-1, h));
         return btn;
+    }
+
+    /** \u5f02\u6b65\u5237\u65b0\u72b6\u6001\uff0c\u4e0d\u5835\u4e3b\u7ebf\u7a0b */
+    private void refresh() {
+        statusView.setText("\u6b63\u5728\u68c0\u6d4b\u9a71\u52a8...");
+        statusView.setTextColor(0xFFD29922);
+        new Thread(() -> {
+            final String st = Drv.status();
+            ui.post(() -> {
+                boolean ok = st != null && st.startsWith("/dev/qos");
+                statusView.setText("\u9a71\u52a8: " + st);
+                statusView.setTextColor(ok ? 0xFF3FB950 : 0xFFF85149);
+            });
+        }).start();
     }
 
     private boolean canOverlay() {
