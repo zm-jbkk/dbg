@@ -386,6 +386,17 @@ public class FloatService extends Service {
         if (lp.y > maxY) lp.y = maxY;
     }
 
+
+    /** 小球拖动边界 */
+    private void clampBall() {
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        int maxX = dm.widthPixels - ballLp.width;
+        int maxY = dm.heightPixels - ballLp.height - dp(90);
+        if (ballLp.x < 0) ballLp.x = 0;
+        if (ballLp.y < 0) ballLp.y = 0;
+        if (ballLp.x > maxX) ballLp.x = maxX;
+        if (ballLp.y > maxY) ballLp.y = maxY;
+    }
     // ===== 小球模式 =====
     /** 面板 → 小球 */
     private void toBall() {
@@ -414,7 +425,9 @@ public class FloatService extends Service {
                 Build.VERSION.SDK_INT >= 26
                         ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
                         : WindowManager.LayoutParams.TYPE_PHONE,
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                // \u5c0f\u7403\u4e5f\u4e0d\u80fd\u62a2\u7126\u70b9\uff0c\u5426\u5219\u8fd4\u56de\u952e\u88ab\u5403
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                        | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
                 PixelFormat.TRANSLUCENT);
         p.gravity = Gravity.TOP | Gravity.START;
         p.x = dp(16);
@@ -448,6 +461,7 @@ public class FloatService extends Service {
                                 || Math.abs(e.getRawY() - dy) > dp(8)) moved = true;
                         ballLp.x = (int)(sx + e.getRawX() - dx);
                         ballLp.y = (int)(sy + e.getRawY() - dy);
+                        clampBall();
                         try { wm.updateViewLayout(ball, ballLp); } catch (Exception ex) {}
                         return true;
                     case MotionEvent.ACTION_UP:
