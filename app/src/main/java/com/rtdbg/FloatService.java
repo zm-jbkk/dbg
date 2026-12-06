@@ -1,5 +1,6 @@
 package com.rtdbg;
 
+import android.app.AlertDialog;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
@@ -45,6 +46,7 @@ public class FloatService extends Service {
     private TextView stat;
     private EditText pkgIn;
     private int targetPid = -1;
+    private String curPkg = "com.tencent.tmgp.dfm";
 
     private EditText codeAddrIn;
     private LinearLayout codeRows;
@@ -190,6 +192,7 @@ public class FloatService extends Service {
         LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(0, -2, 1);
         sp.leftMargin = dp(8);
         bar.addView(stat, sp);
+        stat.setOnClickListener(v -> { wantFocus(false); showProcPicker(); });
         Button close = btn("\u00d7", 0xFF8B1C1C, v -> toBall());
         close.setTextSize(18);
         bar.addView(close, new LinearLayout.LayoutParams(dp(36), dp(30)));
@@ -631,13 +634,74 @@ public class FloatService extends Service {
     }
 
     // ===== 动作 =====
+    // ===== 选进程 =====
+    private void showProcPicker() {
+        log("读取进程列表...");
+        new Thread(() -> {
+            String out = Drv.listApps();
+            final String[] items = (out == null || out.trim().isEmpty())
+                    ? new String[0] : out.trim().split("\n");
+            ui.post(() -> {
+                AlertDialog.Builder b = new AlertDialog.Builder(this);
+                b.setTitle("选进程（当前: " + curPkg + "）");
+                if (items.length > 0) {
+                    b.setItems(items, (d, which) -> findPkg(items[which].trim()));
+                } else {
+                    b.setMessage("没读到进程列表，点「手动输入」填包名");
+                }
+                b.setPositiveButton("手动输入", (d, w) -> showPkgInput());
+                b.setNegativeButton("取消", null);
+                AlertDialog dlg = b.create();
+                if (dlg.getWindow() != null)
+                    dlg.getWindow().setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY);
+                try { dlg.show(); } catch (Exception e) { log("弹窗失败: " + e); }
+            });
+        }).start();
+    }
+
+    private void showPkgInput() {
+        AlertDialog.Builder b = new AlertDialog.Builder(this);
+        b.setTitle("输入包名 或 PID");
+        final EditText e = new EditText(this);
+        e.setText(curPkg);
+        e.setSingleLine(true);
+        b.setView(e);
+        b.setPositiveButton("\u786e\u5b9a", (d, w) -> findPkg(e.getText().toString().trim()));
+        b.setNegativeButton("\u53d6\u6d88", null);
+        AlertDialog dlg = b.create();
+        if (dlg.getWindow() != null)
+            dlg.getWindow().setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY);
+        try { dlg.show(); } catch (Exception ex) { log("弹窗失败: " + ex); }
+    }
+
+    private void findPkg(final String q) {
+        log("查找 " + q);
+        new Thread(() -> {
+            final int pid = Drv.pidOf(q);
+            ui.post(() -> {
+                if (pid > 0) {
+                    targetPid = pid;
+                    curPkg = q;
+                    if (stat != null) stat.setText(q + " PID=" + pid);
+                    log("已选: " + q + " PID=" + pid);
+                } else {
+                    log("未找到 " + q + "（应用没运行？或包名写错）");
+                    if (stat != null) stat.setText("未找到 " + q);
+                }
+            });
+        }).start();
+    }
+
     private void refreshStatus() {
         new Thread(() -> {
             final String st = Drv.status();
-            final int pid = Drv.pidOf(DEF_PKG);
+            final int pid = Drv.pidOf(curPkg);
             ui.post(() -> {
                 targetPid = pid;
-                if (stat != null) stat.setText(pid > 0 ? (DEF_PKG + " PID=" + pid) : st);
+                if (stat != null) {
+                    if (pid > 0) stat.setText(curPkg + "  PID=" + pid);
+                    else stat.setText(st + "  \u2190 \u70b9\u8fd9\u9009\u8fdb\u7a0b");
+                }
             });
         }).start();
     }

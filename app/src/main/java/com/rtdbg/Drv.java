@@ -176,4 +176,10 @@ public class Drv {
         }
         return list;
     }
+
+    /** 列出正在运行的应用（包名形式） */
+    public static String listApps() {
+        return sh("for d in /proc/[0-9]*; do c=$(cat $d/cmdline 2>/dev/null | tr '\\0' '\\n' | head -1); "
+                + "case \"$c\" in *.*) echo \"$c\";; esac; done | sort -u | head -80");
+    }
 }
