@@ -177,9 +177,14 @@ public class Drv {
         return list;
     }
 
-    /** 列出正在运行的应用（包名形式） */
+
+    /** 列出正在运行的第三方应用：返回 "包名|pid" 每行一个 */
     public static String listApps() {
-        return sh("for d in /proc/[0-9]*; do c=$(cat $d/cmdline 2>/dev/null | tr '\\0' '\\n' | head -1); "
-                + "case \"$c\" in *.*) echo \"$c\";; esac; done | sort -u | head -80");
+        String cmd = "pm list packages -3 2>/dev/null | sed 's/^package://' > /tmp/.rtdbg_wl.txt; "
+                + "ps -A -o pid,user,args 2>/dev/null | "
+                + "awk 'NR==FNR{wl[$1]=1;next} $2 ~ /^u0_a/ {n=$3; sub(/:.*/,\"\",n); "
+                + "if ((n in wl) && !(n in seen)) {seen[n]=1; printf \"%s|%s\\n\", n, $1}}' "
+                + "/tmp/.rtdbg_wl.txt -";
+        return sh(cmd);
     }
 }

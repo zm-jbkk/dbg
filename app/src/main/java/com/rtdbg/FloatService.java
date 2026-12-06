@@ -639,15 +639,22 @@ public class FloatService extends Service {
         log("读取进程列表...");
         new Thread(() -> {
             String out = Drv.listApps();
-            final String[] items = (out == null || out.trim().isEmpty())
+            String[] lines = (out == null || out.trim().isEmpty())
                     ? new String[0] : out.trim().split("\n");
+            final String[] display = new String[lines.length];
+            final String[] pkgs = new String[lines.length];
+            for (int i = 0; i < lines.length; i++) {
+                String[] kv = lines[i].trim().split("\\|");
+                pkgs[i] = kv[0];
+                display[i] = kv[0] + (kv.length > 1 ? ("   pid=" + kv[1]) : "");
+            }
             ui.post(() -> {
                 AlertDialog.Builder b = new AlertDialog.Builder(this);
                 b.setTitle("选进程（当前: " + curPkg + "）");
-                if (items.length > 0) {
-                    b.setItems(items, (d, which) -> findPkg(items[which].trim()));
+                if (display.length > 0) {
+                    b.setItems(display, (d, which) -> findPkg(pkgs[which]));
                 } else {
-                    b.setMessage("没读到进程列表，点「手动输入」填包名");
+                    b.setMessage("没读到第三方应用，点「手动输入」填包名/PID");
                 }
                 b.setPositiveButton("手动输入", (d, w) -> showPkgInput());
                 b.setNegativeButton("取消", null);
