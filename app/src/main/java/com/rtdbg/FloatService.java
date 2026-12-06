@@ -164,8 +164,8 @@ public class FloatService extends Service {
                 float cx = x - dp(13);
                 path.cubicTo(cx, y1, cx, y2, x, y2);
                 canvas.drawPath(path, p);
-                canvas.drawCircle(x, y1, dp(2.5f), p);
-                canvas.drawCircle(x, y2, dp(2.5f), p);
+                canvas.drawCircle(x, y1, dp(3), p);
+                canvas.drawCircle(x, y2, dp(3), p);
             }
         }
     }
