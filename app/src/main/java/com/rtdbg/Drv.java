@@ -135,4 +135,45 @@ public class Drv {
     public static String bt(int pid, long sp) {
         return sh("/data/adb/xxtool/rtbt " + pid + " " + Long.toHexString(sp));
     }
+
+    /**
+     * 反汇编：读内存 → 写临时二进制 → llvm-objdump → 解析
+     * 返回 List，每项 {绝对地址hex, 指令文本}
+     */
+    public static java.util.List<String[]> disasm(android.content.Context ctx,
+                                                  int pid, long addr, int count) {
+        String hex = read(pid, addr, count * 4);
+        if (hex == null) return null;
+        String[] bs = hex.trim().split("\\s+");
+        byte[] buf = new byte[bs.length];
+        for (int i = 0; i < bs.length; i++) {
+            try { buf[i] = (byte) Integer.parseInt(bs[i], 16); }
+            catch (Exception e) { buf[i] = 0; }
+        }
+        java.io.File dir = ctx.getCacheDir();
+        java.io.File f = new java.io.File(dir, "dis.bin");
+        try {
+            java.io.FileOutputStream fos = new java.io.FileOutputStream(f);
+            fos.write(buf);
+            fos.close();
+        } catch (Exception e) { return null; }
+
+        String out = sh("export PATH=/data/data/com.termux/files/usr/bin:$PATH; "
+                + "export LD_LIBRARY_PATH=/data/data/com.termux/files/usr/lib; "
+                + "llvm-objdump -D -b binary -m aarch64 " + f.getAbsolutePath());
+
+        java.util.List<String[]> list = new java.util.ArrayList<>();
+        java.util.regex.Pattern p =
+                java.util.regex.Pattern.compile("^\\s*([0-9a-f]+):\\s+[0-9a-f]+\\s+(.+)$");
+        for (String line : out.split("\n")) {
+            java.util.regex.Matcher m = p.matcher(line);
+            if (!m.find()) continue;
+            long off;
+            try { off = Long.parseLong(m.group(1), 16); }
+            catch (Exception e) { continue; }
+            String txt = m.group(2).replaceAll("\\s+", " ").trim();
+            list.add(new String[]{ Long.toHexString(addr + off), txt });
+        }
+        return list;
+    }
 }
