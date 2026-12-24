@@ -2,6 +2,17 @@ name: kbuild
 
 on:
   workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - 'build.sh'
+      - 'kbuild.yml'
+      - 'Makefile'
+      - 'config.gz'
+      - 'rt_extra.symvers'
+      - 'my_rt_v4.c'
+      - 'mymod/**'
+      - '.github/workflows/kbuild.yml'
 
 jobs:
   build:
