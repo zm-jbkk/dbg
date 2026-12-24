@@ -1,0 +1,13 @@
+  CC [M]  /home/runner/work/dbg/dbg/my_rt_v4.o
+/home/runner/work/dbg/dbg/my_rt_v4.c:1077:5: error: 'RT_WITH_HIDE' is not defined, evaluates to 0 [-Werror,-Wundef]
+ 1077 | #if RT_WITH_HIDE
+      |     ^
+/home/runner/work/dbg/dbg/my_rt_v4.c:1177:5: error: 'RT_WITH_HIDE' is not defined, evaluates to 0 [-Werror,-Wundef]
+ 1177 | #if RT_WITH_HIDE
+      |     ^
+/home/runner/work/dbg/dbg/my_rt_v4.c:1548:2: error: ignoring return value of function declared with 'warn_unused_result' attribute [-Werror,-Wunused-result]
+ 1548 |         copy_to_user(ubuf, tmp, ret);
+      |         ^~~~~~~~~~~~ ~~~~~~~~~~~~~~
+3 errors generated.
+make[1]: *** [scripts/Makefile.build:250: /home/runner/work/dbg/dbg/my_rt_v4.o] Error 1
+make: *** [Makefile:2084: /home/runner/work/dbg/dbg] Error 2
