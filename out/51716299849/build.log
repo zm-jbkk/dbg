@@ -1,0 +1,20 @@
+  CC [M]  /home/runner/work/dbg/dbg/my_rt_v4.o
+  MODPOST /home/runner/work/dbg/dbg/Module.symvers
+WARNING: Module.symvers is missing.
+         Modules may not have dependencies or modversions.
+         You may get many unresolved symbol warnings.
+WARNING: modpost: "memcpy" [/home/runner/work/dbg/dbg/my_rt_v4.ko] undefined!
+WARNING: modpost: "__tracepoint_mmap_lock_start_locking" [/home/runner/work/dbg/dbg/my_rt_v4.ko] undefined!
+WARNING: modpost: "down_read" [/home/runner/work/dbg/dbg/my_rt_v4.ko] undefined!
+WARNING: modpost: "__tracepoint_mmap_lock_acquire_returned" [/home/runner/work/dbg/dbg/my_rt_v4.ko] undefined!
+WARNING: modpost: "__mmap_lock_do_trace_start_locking" [/home/runner/work/dbg/dbg/my_rt_v4.ko] undefined!
+WARNING: modpost: "__mmap_lock_do_trace_acquire_returned" [/home/runner/work/dbg/dbg/my_rt_v4.ko] undefined!
+WARNING: modpost: "__tracepoint_mmap_lock_released" [/home/runner/work/dbg/dbg/my_rt_v4.ko] undefined!
+WARNING: modpost: "up_read" [/home/runner/work/dbg/dbg/my_rt_v4.ko] undefined!
+WARNING: modpost: "__mmap_lock_do_trace_released" [/home/runner/work/dbg/dbg/my_rt_v4.ko] undefined!
+WARNING: modpost: "__list_add_valid" [/home/runner/work/dbg/dbg/my_rt_v4.ko] undefined!
+WARNING: modpost: suppressed 7 unresolved symbol warnings because there were too many)
+  CC [M]  /home/runner/work/dbg/dbg/my_rt_v4.mod.o
+  LD [M]  /home/runner/work/dbg/dbg/my_rt_v4.ko
+  BTF [M] /home/runner/work/dbg/dbg/my_rt_v4.ko
+Skipping BTF generation for /home/runner/work/dbg/dbg/my_rt_v4.ko due to unavailability of vmlinux
