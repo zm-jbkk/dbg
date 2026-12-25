@@ -1355,6 +1355,15 @@ static DEFINE_PER_CPU(bool, rt_pcpu_hit);
  */
 static DEFINE_PER_CPU(struct pt_regs *, rt_pcpu_inner);
 
+/*
+ * getdents64 过滤用的全局缓冲（16KB）。
+ * 不用 per-CPU：per-CPU 16KB × 8 核 = 128KB，内核 percpu 分配器拒给，
+ * insmod 直接报 "Could not allocate 16656 bytes percpu data"。
+ * 用自旋锁保并发，kprobe 上下文本来就关了抢占。
+ */
+static u8 rt_dents_buf[16384];
+static DEFINE_SPINLOCK(rt_dents_lock);
+
 #define RT_BUF()  ((char *)this_cpu_ptr(rt_pcpu_buf))
 #define RT_HIT_SET(v)  do { this_cpu_write(rt_pcpu_hit, (v)); } while (0)
 #define RT_HIT_GET()   this_cpu_read(rt_pcpu_hit)
@@ -1676,7 +1685,11 @@ static void rt_post_getdents(struct kprobe *p, struct pt_regs *regs, unsigned lo
 	struct pt_regs *inner;
 	struct rt_dirent64 __user *ubuf;
 	struct rt_dirent64 *cur, *prev;
-	static DEFINE_PER_CPU(u8[16384], rt_pcpu_dents);
+	/*
+	 * ★ 2026-12-25 修：per-CPU 16KB 太大，insmod 时报
+	 *   "Could not allocate 16656 bytes percpu data" → 加载失败（Out of memory）。
+	 *   改成全局静态缓冲 + spinlock。kprobe 上下文已关抢占，spin_lock 安全。
+	 */
 	u8 *tmp;
 	long off = 0;
 
@@ -1684,22 +1697,31 @@ static void rt_post_getdents(struct kprobe *p, struct pt_regs *regs, unsigned lo
 		return;
 	RT_HIT_SET(false);
 
-	tmp = (u8 *)this_cpu_ptr(rt_pcpu_dents);
+	spin_lock(&rt_dents_lock);
+	tmp = rt_dents_buf;
 
-	if (ret <= 0 || ret > (long)sizeof(tmp))
+	if (ret <= 0 || ret > (long)sizeof(rt_dents_buf)) {
+		spin_unlock(&rt_dents_lock);
 		return;
+	}
 
 	/* ★ 内层 pt_regs 是 pre 阶段存下来的（post 阶段 regs[0] 已经是返回值了） */
 	inner = this_cpu_read(rt_pcpu_inner);
-	if (!inner)
+	if (!inner) {
+		spin_unlock(&rt_dents_lock);
 		return;
+	}
 
 	ubuf = (struct rt_dirent64 __user *)inner->regs[1];
-	if (!ubuf)
+	if (!ubuf) {
+		spin_unlock(&rt_dents_lock);
 		return;
+	}
 
-	if (copy_from_user(tmp, ubuf, ret))
+	if (copy_from_user(tmp, ubuf, ret)) {
+		spin_unlock(&rt_dents_lock);
 		return;
+	}
 
 	cur = (struct rt_dirent64 *)tmp;
 	prev = NULL;
@@ -1731,8 +1753,12 @@ static void rt_post_getdents(struct kprobe *p, struct pt_regs *regs, unsigned lo
 	}
 
 	/* ★ 2026-12-24 修：copy_to_user 带 warn_unused_result，不判返回值 -Werror 报错 */
-	if (copy_to_user(ubuf, tmp, ret))
+	if (copy_to_user(ubuf, tmp, ret)) {
+		spin_unlock(&rt_dents_lock);
 		return;
+	}
+
+	spin_unlock(&rt_dents_lock);
 }
 
 /* ---------- kprobe 表 ---------- */
