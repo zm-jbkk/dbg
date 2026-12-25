@@ -1706,6 +1706,12 @@ static void rt_post_getdents(struct kprobe *p, struct pt_regs *regs, unsigned lo
  *   这里的 regs 就是被探测函数刚返回时的寄存器，regs->regs[0] = 返回值
  */
 /*
+ * kretprobe 的实例私有数据（跨 CPU 安全）
+ * ★ 2026-12-25 修：定义必须提到 rt_kret_hidden 之前，否则 incomplete type。
+ */
+struct rt_kret_data { int hit; };
+
+/*
  * kretprobe 的 handler（函数返回瞬间）
  *   此时 regs->regs[0] 就是返回值，改它真的生效。
  */
@@ -1729,8 +1735,6 @@ static int rt_kret_hidden(struct kretprobe_instance *ri, struct pt_regs *regs)
  *   入口时取参数、判定是否命中，结果写进 ri->data（跨 CPU 安全）
  *   返回时 rt_kret_hidden 读 ri->data，命中就把 x0 改成 -ENOENT
  */
-struct rt_kret_data { int hit; };
-
 static int rt_ent_filp_open(struct kretprobe_instance *ri, struct pt_regs *regs)
 {
 	struct rt_kret_data *d = (struct rt_kret_data *)ri->data;
