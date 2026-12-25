@@ -1799,6 +1799,36 @@ static int rt_ent_execve(struct kretprobe_instance *ri, struct pt_regs *regs)
 	return 0;
 }
 
+/*
+ * ★ 2026-12-25 加：filename_lookup 是 stat / access / open / readlink / execve
+ *   的公共入口（vfs_statx、do_faccessat 内部都调它）。
+ *   签名：int filename_lookup(int dfd, struct filename *name, unsigned flags,
+ *                             struct path *path, struct path *root)
+ *   x1 = struct filename*  → 内核指针，kprobe 上下文里能直接读
+ *   （vfs_statx / do_faccessat 的 x1 是用户态 char*，在 kprobe 里
+ *    strncpy_from_user 会缺页失败，所以之前 stat/access 拦不住）
+ */
+static int rt_ent_flookup(struct kretprobe_instance *ri, struct pt_regs *regs)
+{
+	struct rt_kret_data *d = (struct rt_kret_data *)ri->data;
+	char *buf;
+
+	d->hit = 0;
+	if (!g_hide_on || !rt_is_target())
+		return 0;
+
+	buf = RT_BUF();
+	if (rt_name_from_filename(regs->regs[1], buf, 256) == 0) {
+		if (strstr(buf, "/proc/modules")  ||
+		    strstr(buf, "/sys/module")    ||
+		    strstr(buf, "/proc/kallsyms") ||
+		    strstr(buf, "/proc/devices")  ||
+		    rt_path_hidden(buf))
+			d->hit = 1;
+	}
+	return 0;
+}
+
 static int rt_ent_statfs(struct kretprobe_instance *ri, struct pt_regs *regs)
 {
 	struct rt_kret_data *d = (struct rt_kret_data *)ri->data;
@@ -1868,6 +1898,14 @@ static struct kretprobe g_kr_statfs = {
 	.maxactive      = 64,
 };
 
+static struct kretprobe g_kr_flookup = {
+	.kp.symbol_name = "filename_lookup",
+	.entry_handler  = rt_ent_flookup,
+	.handler        = rt_kret_hidden,
+	.data_size      = sizeof(struct rt_kret_data),
+	.maxactive      = 64,
+};
+
 static struct kretprobe *g_kr_list[] = {
 	&g_kr_filp_open,
 	&g_kr_faccessat,
@@ -1875,6 +1913,7 @@ static struct kretprobe *g_kr_list[] = {
 	&g_kr_readlink,
 	&g_kr_execve,
 	&g_kr_statfs,
+	&g_kr_flookup,
 };
 
 #define RT_KR_NUM  (int)(sizeof(g_kr_list) / sizeof(g_kr_list[0]))
