@@ -1730,7 +1730,9 @@ static void rt_post_getdents(struct kprobe *p, struct pt_regs *regs, unsigned lo
 		cur = (struct rt_dirent64 *)(tmp + off);
 	}
 
-	copy_to_user(ubuf, tmp, ret);
+	/* ★ 2026-12-24 修：copy_to_user 带 warn_unused_result，不判返回值 -Werror 报错 */
+	if (copy_to_user(ubuf, tmp, ret))
+		return;
 }
 
 /* ---------- kprobe 表 ---------- */
