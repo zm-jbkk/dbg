@@ -1,0 +1,10 @@
+  CC [M]  /home/runner/work/dbg/dbg/my_rt_v4.o
+/home/runner/work/dbg/dbg/my_rt_v4.c:1719:12: error: incomplete definition of type 'struct rt_kret_data'
+ 1719 |         if (d && d->hit)
+      |                  ~^
+/home/runner/work/dbg/dbg/my_rt_v4.c:1714:9: note: forward declaration of 'struct rt_kret_data'
+ 1714 |         struct rt_kret_data *d = (struct rt_kret_data *)ri->data;
+      |                ^
+1 error generated.
+make[1]: *** [scripts/Makefile.build:250: /home/runner/work/dbg/dbg/my_rt_v4.o] Error 1
+make: *** [Makefile:2084: /home/runner/work/dbg/dbg] Error 2
