@@ -1549,90 +1549,6 @@ static int rt_name_from_dentry(unsigned long p, char *out, int cap)
 	return 0;
 }
 
-/* ---------- 通用路径类 pre/post ---------- */
-static int rt_pre_path(struct kprobe *p, struct pt_regs *regs)
-{
-	RT_HIT_SET(false);   /* ★ 每次进入先清，否则上次的 true 会残留→误杀下一个调用 */
-	if (!g_hide_on || !rt_is_target())
-		return 0;
-
-	/* regs[1] = filename（用户指针或 struct filename*，rt_path_arg 两种都认） */
-	{
-		char *buf = RT_BUF();
-
-		if (rt_path_arg(regs->regs[1], buf, 256) == 0) {
-			if (rt_path_hidden(buf))
-				RT_HIT_SET(true);
-		}
-	}
-	return 0;
-}
-
-static void rt_post_path(struct kprobe *p, struct pt_regs *regs, unsigned long flags)
-{
-	if (RT_HIT_GET()) {
-		regs->regs[0] = (unsigned long)-ENOENT;
-		RT_HIT_SET(false);
-	}
-}
-
-/*
- * do_filp_open: struct file *do_filp_open(int dfd, struct filename *pathname,
- *                                        const struct open_flags *op)
- *   x0=dfd  x1=struct filename*   ← 不是裸字符串
- *
- * 这里是抓 open/openat/openat2 的唯一入口，反作弊读 /proc/modules、
- * /proc/kallsyms、/proc/devices、/sys/module 全走它。
- */
-static int rt_pre_proc_special(struct kprobe *p, struct pt_regs *regs)
-{
-	RT_HIT_SET(false);
-	if (!g_hide_on || !rt_is_target())
-		return 0;
-
-	{
-		char *buf = RT_BUF();
-
-		if (rt_path_arg(regs->regs[1], buf, 256) == 0) {
-			/*
-			 * ★ 2026-12-24 改：去掉 /proc/self/maps 和裸 /proc。
-			 *   游戏自己也要读 maps（Unity 崩溃回溯/内存统计），堵了会误伤；
-			 *   而我们没往游戏进程里注入任何 so，maps 本来就是干净的。
-			 *   只堵真正会暴露我们的四个。
-			 */
-			if (strstr(buf, "/proc/modules")   ||
-			    strstr(buf, "/sys/module")     ||
-			    strstr(buf, "/proc/kallsyms")  ||
-			    strstr(buf, "/proc/devices")   ||
-			    rt_path_hidden(buf))
-				RT_HIT_SET(true);
-		}
-	}
-	return 0;
-}
-
-/*
- * do_execveat_common(int fd, struct filename *filename, ...)
- *   x0 = fd（★原码取 regs[0] 当路径是错的，那是文件描述符）
- *   x1 = struct filename * —— 真正要执行的文件
- */
-static int rt_pre_execve(struct kprobe *p, struct pt_regs *regs)
-{
-	RT_HIT_SET(false);
-	if (!g_hide_on || !rt_is_target())
-		return 0;
-
-	{
-		char *buf = RT_BUF();
-
-		if (rt_name_from_filename(regs->regs[1], buf, 256) == 0) {
-			if (rt_path_hidden(buf))
-				RT_HIT_SET(true);
-		}
-	}
-	return 0;
-}
-
 /* ============================================================================
  *  getdents64 目录过滤
  * ============================================================================
@@ -1761,134 +1677,235 @@ static void rt_post_getdents(struct kprobe *p, struct pt_regs *regs, unsigned lo
 	spin_unlock(&rt_dents_lock);
 }
 
-/* ---------- kprobe 表 ---------- */
-static struct kprobe g_kp_filp_open = {
-	.symbol_name = "do_filp_open",
-	.pre_handler = rt_pre_proc_special,
-	.post_handler = rt_post_path,
-};
-
-static struct kprobe g_kp_faccessat = {
-	.symbol_name = "do_faccessat",
-	.pre_handler = rt_pre_path,
-	.post_handler = rt_post_path,
-};
-
-static struct kprobe g_kp_statx = {
-	.symbol_name = "vfs_statx",
-	.pre_handler = rt_pre_path,
-	.post_handler = rt_post_path,
-};
+/* ============================================================================
+ *  ★★★ 2026-12-25 重大修正：kprobe post_handler 改 regs[0] 在 arm64 上无效 ★★★
+ * ============================================================================
+ *
+ *  实测：kprobe 注册 7/7、开关开了，但模拟火影进程去 stat("/proc/modules")
+ *  仍然看得见——隐藏完全没生效。
+ *
+ *  原因（arm64 架构特性）：
+ *    kprobe 的流程是：断点 → pre_handler → 单步执行原指令 → post_handler。
+ *    而单步执行前，kprobe 会把原寄存器值从 kprobe 自己的 saved regs 里
+ *    恢复回去；post_handler 里改 regs->regs[0]，会被后面的恢复流程覆盖。
+ *    x86 上这个技巧有效，arm64 上不行。
+ *
+ *  正确做法：**kretprobe**（返回探针）
+ *    kretprobe 在函数真正返回时、回到调用者之前执行 handler，
+ *    此时 regs->regs[0] 就是返回值，直接改它就能改变返回值，
+ *    不会再被覆盖。
+ *
+ *  所以：路径类拦截全部改成 kretprobe，handler 返回时改 x0。
+ *  而 getdents 要改的是**缓冲区内容**（不是返回值），
+ *  继续用 kprobe + post_handler（那个改动是真的生效的，因为改的是内存）。
+ * ============================================================================ */
 
 /*
- * vfs_readlink(struct dentry *dentry, char __user *buffer, int buflen)
- *   x0 = dentry  ★ 不是字符串、也不是路径指针，必须从 dentry->d_name.name 取
- *   x1 = buffer  ← 这是输出缓冲区，原码拿它当路径读，等于永远读不到
- *
- * /proc/self/exe、/proc/self/root 这类软链正是反作弊查“进程从哪启动”的常用手段，
- * 所以这条必须单独用一个 handler，不能复用 rt_pre_path。
+ * kretprobe 通用 handler：命中就改返回值为 -ENOENT
+ *   kretprobe 的 handler 签名：int (*handler)(struct kretprobe_instance *, struct pt_regs *)
+ *   这里的 regs 就是被探测函数刚返回时的寄存器，regs->regs[0] = 返回值
  */
-static int rt_pre_readlink(struct kprobe *p, struct pt_regs *regs)
+/*
+ * kretprobe 的 handler（函数返回瞬间）
+ *   此时 regs->regs[0] 就是返回值，改它真的生效。
+ */
+static int rt_kret_hidden(struct kretprobe_instance *ri, struct pt_regs *regs)
 {
-	RT_HIT_SET(false);
+	struct rt_kret_data *d = (struct rt_kret_data *)ri->data;
+
 	if (!g_hide_on || !rt_is_target())
 		return 0;
 
-	{
-		char *buf = RT_BUF();
+	if (d && d->hit)
+		regs->regs[0] = (unsigned long)-ENOENT;
 
-		if (rt_name_from_dentry(regs->regs[0], buf, 256) == 0) {
-			/* ★ 2026-12-24：dentry 只给 basename（su / qosef9353…），
-			 *   所以这里用基名表，不用带斜杠的路径表。 */
-			if (rt_name_hidden(buf) || rt_path_hidden(buf))
-				RT_HIT_SET(true);
-		}
+	return 0;
+}
+
+/* ---------- kretprobe 表（路径类拦截，返回时改 x0 才真正生效） ---------- */
+
+/*
+ * 每个 kretprobe 一个专用 entry handler：
+ *   入口时取参数、判定是否命中，结果写进 ri->data（跨 CPU 安全）
+ *   返回时 rt_kret_hidden 读 ri->data，命中就把 x0 改成 -ENOENT
+ */
+struct rt_kret_data { int hit; };
+
+static int rt_ent_filp_open(struct kretprobe_instance *ri, struct pt_regs *regs)
+{
+	struct rt_kret_data *d = (struct rt_kret_data *)ri->data;
+	char *buf;
+	d->hit = 0;
+	if (!g_hide_on || !rt_is_target())
+		return 0;
+	buf = RT_BUF();
+	if (rt_path_arg(regs->regs[1], buf, 256) == 0) {
+		if (strstr(buf, "/proc/modules")  ||
+		    strstr(buf, "/sys/module")    ||
+		    strstr(buf, "/proc/kallsyms") ||
+		    strstr(buf, "/proc/devices")  ||
+		    rt_path_hidden(buf))
+			d->hit = 1;
 	}
 	return 0;
 }
 
-static struct kprobe g_kp_readlink = {
-	.symbol_name = "vfs_readlink",
-	.pre_handler = rt_pre_readlink,
-	.post_handler = rt_post_path,
+static int rt_ent_path(struct kretprobe_instance *ri, struct pt_regs *regs)
+{
+	struct rt_kret_data *d = (struct rt_kret_data *)ri->data;
+	char *buf;
+	d->hit = 0;
+	if (!g_hide_on || !rt_is_target())
+		return 0;
+	buf = RT_BUF();
+	if (rt_path_arg(regs->regs[1], buf, 256) == 0) {
+		if (rt_path_hidden(buf))
+			d->hit = 1;
+	}
+	return 0;
+}
+
+static int rt_ent_readlink(struct kretprobe_instance *ri, struct pt_regs *regs)
+{
+	struct rt_kret_data *d = (struct rt_kret_data *)ri->data;
+	char *buf;
+	d->hit = 0;
+	if (!g_hide_on || !rt_is_target())
+		return 0;
+	buf = RT_BUF();
+	if (rt_name_from_dentry(regs->regs[0], buf, 256) == 0) {
+		if (rt_name_hidden(buf) || rt_path_hidden(buf))
+			d->hit = 1;
+	}
+	return 0;
+}
+
+static int rt_ent_execve(struct kretprobe_instance *ri, struct pt_regs *regs)
+{
+	struct rt_kret_data *d = (struct rt_kret_data *)ri->data;
+	char *buf;
+	d->hit = 0;
+	if (!g_hide_on || !rt_is_target())
+		return 0;
+	buf = RT_BUF();
+	if (rt_path_arg(regs->regs[1], buf, 256) == 0) {
+		if (rt_path_hidden(buf))
+			d->hit = 1;
+	}
+	return 0;
+}
+
+static int rt_ent_statfs(struct kretprobe_instance *ri, struct pt_regs *regs)
+{
+	struct rt_kret_data *d = (struct rt_kret_data *)ri->data;
+	char *buf;
+	struct pt_regs *in;
+	d->hit = 0;
+	if (!g_hide_on || !rt_is_target())
+		return 0;
+	buf = RT_BUF();
+	in = (struct pt_regs *)regs->regs[0];
+	if (in && rt_safe_path((const char __user *)in->regs[0], buf, 256) == 0) {
+		if (strcmp(buf, "/") == 0 ||
+		    strstr(buf, "/data/adb") ||
+		    strstr(buf, "magisk") ||
+		    rt_path_hidden(buf))
+			d->hit = 1;
+	}
+	return 0;
+}
+
+/* kretprobe 实例 */
+static struct kretprobe g_kr_filp_open = {
+	.kp.symbol_name = "do_filp_open",
+	.entry_handler  = rt_ent_filp_open,
+	.handler        = rt_kret_hidden,
+	.data_size      = sizeof(struct rt_kret_data),
+	.maxactive      = 64,
 };
 
-static struct kprobe g_kp_execve = {
-	.symbol_name = "do_execveat_common",
-	.pre_handler = rt_pre_execve,
-	.post_handler = rt_post_path,
+static struct kretprobe g_kr_faccessat = {
+	.kp.symbol_name = "do_faccessat",
+	.entry_handler  = rt_ent_path,
+	.handler        = rt_kret_hidden,
+	.data_size      = sizeof(struct rt_kret_data),
+	.maxactive      = 64,
 };
 
+static struct kretprobe g_kr_statx = {
+	.kp.symbol_name = "vfs_statx",
+	.entry_handler  = rt_ent_path,
+	.handler        = rt_kret_hidden,
+	.data_size      = sizeof(struct rt_kret_data),
+	.maxactive      = 64,
+};
+
+static struct kretprobe g_kr_readlink = {
+	.kp.symbol_name = "vfs_readlink",
+	.entry_handler  = rt_ent_readlink,
+	.handler        = rt_kret_hidden,
+	.data_size      = sizeof(struct rt_kret_data),
+	.maxactive      = 64,
+};
+
+static struct kretprobe g_kr_execve = {
+	.kp.symbol_name = "do_execveat_common",
+	.entry_handler  = rt_ent_execve,
+	.handler        = rt_kret_hidden,
+	.data_size      = sizeof(struct rt_kret_data),
+	.maxactive      = 64,
+};
+
+static struct kretprobe g_kr_statfs = {
+	.kp.symbol_name = "__arm64_sys_statfs",
+	.entry_handler  = rt_ent_statfs,
+	.handler        = rt_kret_hidden,
+	.data_size      = sizeof(struct rt_kret_data),
+	.maxactive      = 64,
+};
+
+static struct kretprobe *g_kr_list[] = {
+	&g_kr_filp_open,
+	&g_kr_faccessat,
+	&g_kr_statx,
+	&g_kr_readlink,
+	&g_kr_execve,
+	&g_kr_statfs,
+};
+
+#define RT_KR_NUM  (int)(sizeof(g_kr_list) / sizeof(g_kr_list[0]))
+
+/* getdents 继续用 kprobe（要改的是缓冲区内容，不是返回值） */
 static struct kprobe g_kp_getdents = {
 	.symbol_name = "__arm64_sys_getdents64",
 	.pre_handler = rt_pre_getdents,
 	.post_handler = rt_post_getdents,
 };
 
-/*
- * ★ 2026-12-24 加：statfs 挂载检测
- *   tersafe 会 statfs("/") / statfs("/data") 看 f_type 是不是 magisk overlay / tmpfs。
- *   __arm64_sys_statfs(const struct pt_regs *regs)：
- *     regs->regs[0] = 用户态路径指针，regs->regs[1] = struct statfs __user *
- */
-static int rt_pre_statfs(struct kprobe *p, struct pt_regs *regs)
-{
-	RT_HIT_SET(false);
-	if (!g_hide_on || !rt_is_target())
-		return 0;
-
-	{
-		char *buf = RT_BUF();
-		/* ★ __arm64_sys_statfs 的 x0 是 pt_regs*，真路径在内层 regs[0] */
-		struct pt_regs *in = (struct pt_regs *)regs->regs[0];
-
-		if (in && rt_safe_path((const char __user *)in->regs[0], buf, 256) == 0) {
-			/* 根目录 / 的 statfs 是 tersafe 查 overlay 的典型入口，
-			 * 真机根分区是 erofs，但我们挂过东西就可能露馅 → 一律返 ENOENT */
-			if (strcmp(buf, "/") == 0 ||
-			    strstr(buf, "/data/adb") ||
-			    strstr(buf, "magisk") ||
-			    rt_path_hidden(buf))
-				RT_HIT_SET(true);
-		}
-	}
-	return 0;
-}
-
-static struct kprobe g_kp_statfs = {
-	.symbol_name = "__arm64_sys_statfs",
-	.pre_handler = rt_pre_statfs,
-	.post_handler = rt_post_path,
-};
-
-static struct kprobe *g_kp_list[] = {
-	&g_kp_filp_open,
-	&g_kp_faccessat,
-	&g_kp_statx,
-	&g_kp_readlink,
-	&g_kp_execve,
-	&g_kp_getdents,
-	&g_kp_statfs,
-};
-
-#define RT_KP_NUM  (int)(sizeof(g_kp_list) / sizeof(g_kp_list[0]))
-
-static int g_kp_ok;      /* 成功注册的个数 */
-static int g_kp_reg[RT_KP_NUM];  /* 逐个标记：1=已注册，卸载时只拆这些 */
+static int g_kr_ok;
+static int g_kr_reg[RT_KR_NUM];
+static int g_kp_ok;
+static int g_kp_reg;
 
 static int rt_hide_install(void)
 {
 	int i, n = 0;
 
-	for (i = 0; i < RT_KP_NUM; i++) {
-		g_kp_reg[i] = 0;
-		if (register_kprobe(g_kp_list[i]) == 0) {
-			g_kp_reg[i] = 1;
+	for (i = 0; i < RT_KR_NUM; i++) {
+		g_kr_reg[i] = 0;
+		if (register_kretprobe(g_kr_list[i]) == 0) {
+			g_kr_reg[i] = 1;
 			n++;
 		}
-		/* 单个失败不炸整体：某些内核版本符号被 static 掉了 */
 	}
 
+	g_kp_reg = 0;
+	if (register_kprobe(&g_kp_getdents) == 0) {
+		g_kp_reg = 1;
+		n++;
+	}
+
+	g_kr_ok = n;
 	g_kp_ok = n;
 	return n;
 }
@@ -1897,14 +1914,17 @@ static void rt_hide_remove(void)
 {
 	int i;
 
-	/* ★ 只拆真正注册成功的那几个（对未注册的调 unregister 会告警） */
-	for (i = 0; i < RT_KP_NUM; i++) {
-		if (g_kp_reg[i]) {
-			unregister_kprobe(g_kp_list[i]);
-			g_kp_reg[i] = 0;
+	for (i = 0; i < RT_KR_NUM; i++) {
+		if (g_kr_reg[i]) {
+			unregister_kretprobe(g_kr_list[i]);
+			g_kr_reg[i] = 0;
 		}
 	}
-
+	if (g_kp_reg) {
+		unregister_kprobe(&g_kp_getdents);
+		g_kp_reg = 0;
+	}
+	g_kr_ok = 0;
 	g_kp_ok = 0;
 }
 
@@ -1918,8 +1938,6 @@ static long rt_hide_proc_toggle(unsigned long on)
 /*
  * 0x811 隐身状态查询
  *   返回值 = (g_kp_ok & 0xff) | (g_hide_on ? 0x100 : 0)
- *   g_kp_ok = 成功注册的 kprobe 个数（正常应为 6）
- *   bit8    = 总开关是否开着
  */
 static long rt_hide_stat(void)
 {
@@ -1927,7 +1945,6 @@ static long rt_hide_stat(void)
 }
 
 #endif /* RT_WITH_HIDE */
-
 /* 模块卸载时执行：严格按加载的反顺序拆，一步都不能少 */
 static void __exit rt_exit(void)
 {
